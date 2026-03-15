@@ -105,11 +105,14 @@ fun StreamScreen(
     if (streamUiState.isShareDialogVisible) {
       SharePhotoDialog(
           photo = photo,
+          isIdentifying = streamUiState.isIdentifying,
+          imageDescription = null, // Hide description text as requested
           onDismiss = { streamViewModel.hideShareDialog() },
           onShare = { bitmap ->
             streamViewModel.sharePhoto(bitmap)
             streamViewModel.hideShareDialog()
           },
+          onIdentify = { streamViewModel.identifyPhoto() }
       )
     }
   }

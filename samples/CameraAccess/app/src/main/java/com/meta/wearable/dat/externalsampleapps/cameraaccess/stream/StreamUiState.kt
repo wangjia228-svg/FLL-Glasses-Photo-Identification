@@ -21,4 +21,7 @@ data class StreamUiState(
     val capturedPhoto: Bitmap? = null,
     val isShareDialogVisible: Boolean = false,
     val isCapturing: Boolean = false,
+    val isIdentifying: Boolean = false,
+    val imageDescription: String? = null,
+    val voiceCommandStatus: String? = null
 )

@@ -11,7 +11,7 @@
 // This is the main entry point for the CameraAccess sample application that demonstrates how to use
 // the Meta Wearables Device Access Toolkit (DAT) to:
 // - Initialize the DAT SDK
-// - Handle device permissions (Bluetooth, Internet)
+// - Handle device permissions (Bluetooth, Internet, Record Audio)
 // - Request camera permissions from wearable devices (Ray-Ban Meta glasses)
 // - Stream video and capture photos from connected wearable devices
 
@@ -20,6 +20,7 @@ package com.meta.wearable.dat.externalsampleapps.cameraaccess
 import android.Manifest.permission.BLUETOOTH
 import android.Manifest.permission.BLUETOOTH_CONNECT
 import android.Manifest.permission.INTERNET
+import android.Manifest.permission.RECORD_AUDIO
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -39,8 +40,8 @@ import kotlinx.coroutines.sync.withLock
 
 class MainActivity : ComponentActivity() {
   companion object {
-    // Required Android permissions for the DAT SDK to function properly
-    val PERMISSIONS: Array<String> = arrayOf(BLUETOOTH, BLUETOOTH_CONNECT, INTERNET)
+    // Required Android permissions for the DAT SDK and Voice Assistant to function properly
+    val PERMISSIONS: Array<String> = arrayOf(BLUETOOTH, BLUETOOTH_CONNECT, INTERNET, RECORD_AUDIO)
   }
 
   val viewModel: WearablesViewModel by viewModels()
@@ -96,7 +97,7 @@ class MainActivity : ComponentActivity() {
             onPermissionsGranted()
           } else {
             viewModel.setRecentError(
-                "Allow All Permissions (Bluetooth, Bluetooth Connect, Internet)"
+                "Allow All Permissions (Bluetooth, Internet, Record Audio)"
             )
           }
         }

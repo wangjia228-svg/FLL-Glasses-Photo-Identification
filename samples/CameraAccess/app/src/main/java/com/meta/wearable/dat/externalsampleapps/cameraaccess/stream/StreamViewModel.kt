@@ -6,15 +6,6 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-// StreamViewModel - DAT Camera Streaming API Demo
-//
-// This ViewModel demonstrates the DAT Camera Streaming APIs for:
-// - Creating and managing stream sessions with wearable devices
-// - Receiving video frames from device cameras
-// - Capturing photos during streaming sessions
-// - Handling different video qualities and formats
-// - Processing raw video data (I420 -> NV21 conversion)
-
 package com.meta.wearable.dat.externalsampleapps.cameraaccess.stream
 
 import android.app.Application
@@ -25,6 +16,9 @@ import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.YuvImage
+import android.media.AudioAttributes
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
@@ -41,12 +35,16 @@ import com.meta.wearable.dat.camera.types.VideoFrame
 import com.meta.wearable.dat.camera.types.VideoQuality
 import com.meta.wearable.dat.core.Wearables
 import com.meta.wearable.dat.core.selectors.DeviceSelector
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.GeminiService
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.VoiceCommand
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.VoiceManager
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.wearables.WearablesViewModel
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,7 +55,7 @@ import kotlinx.coroutines.launch
 class StreamViewModel(
     application: Application,
     private val wearablesViewModel: WearablesViewModel,
-) : AndroidViewModel(application) {
+) : AndroidViewModel(application), TextToSpeech.OnInitListener {
 
   companion object {
     private const val TAG = "StreamViewModel"
@@ -73,6 +71,117 @@ class StreamViewModel(
   private var videoJob: Job? = null
   private var stateJob: Job? = null
 
+  private val geminiService = GeminiService()
+  private var voiceManager: VoiceManager? = null
+  private var tts: TextToSpeech? = null
+  private var isTtsReady = false
+
+  init {
+    tts = TextToSpeech(application, this)
+    voiceManager = VoiceManager(application) { commandText ->
+      handleVoiceCommandText(commandText)
+    }
+  }
+
+  fun startVoiceAssistant() {
+    voiceManager?.startListening()
+  }
+
+  fun stopVoiceAssistant() {
+    voiceManager?.stopListening()
+  }
+
+  private fun handleVoiceCommandText(text: String) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(voiceCommandStatus = "Processing: $text") }
+      val command = geminiService.classifyCommand(text)
+      _uiState.update { it.copy(voiceCommandStatus = "Action: $command") }
+
+      when (command) {
+        VoiceCommand.TAKE_PHOTO -> capturePhoto()
+        VoiceCommand.START_STREAMING -> startStream()
+        VoiceCommand.STOP_STREAMING -> stopStream()
+        VoiceCommand.IDENTIFY_PHOTO -> identifyPhoto()
+        VoiceCommand.UNKNOWN -> {
+            Log.d(TAG, "Unknown command: $text")
+        }
+      }
+    }
+  }
+
+  fun identifyPhoto() {
+    val photo = uiState.value.capturedPhoto
+    if (photo == null) {
+      speak("No photo captured yet. Please take a photo first.")
+      return
+    }
+
+    _uiState.update { it.copy(isIdentifying = true) }
+    speak("Photo identification started.")
+    viewModelScope.launch {
+      val description = geminiService.describeImage(photo)
+      Log.d(TAG, "Gemini description received: $description")
+      _uiState.update { it.copy(isIdentifying = false) }
+      speak(description)
+    }
+  }
+
+  private fun speak(text: String) {
+    if (!isTtsReady || tts == null) {
+        Log.e(TAG, "TTS not ready or null. Initialization status: $isTtsReady")
+        return
+    }
+    
+    Log.d(TAG, "Speaking identification result: $text")
+    
+    // Temporarily stop listening to prevent feedback loop
+    voiceManager?.stopListening()
+
+    // Configure audio for Bluetooth media routing
+    val audioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+    
+    tts?.let {
+        it.setAudioAttributes(audioAttributes)
+        it.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+                Log.d(TAG, "Speech started")
+            }
+            override fun onDone(utteranceId: String?) {
+                Log.d(TAG, "Speech finished, resuming voice assistant")
+                viewModelScope.launch {
+                    voiceManager?.startListening()
+                }
+            }
+            override fun onError(utteranceId: String?) {
+                Log.e(TAG, "TTS Utterance error")
+                viewModelScope.launch {
+                    voiceManager?.startListening()
+                }
+            }
+        })
+        
+        // Use a unique ID to trigger the UtteranceProgressListener
+        it.speak(text, TextToSpeech.QUEUE_FLUSH, null, "gemini_response_id")
+    }
+  }
+
+  override fun onInit(status: Int) {
+    if (status == TextToSpeech.SUCCESS) {
+      val result = tts?.setLanguage(Locale.US)
+      if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+          Log.e(TAG, "TTS Language not supported or missing data")
+      } else {
+          Log.d(TAG, "TTS Initialized and ready for US English")
+          isTtsReady = true
+      }
+    } else {
+      Log.e(TAG, "TTS Initialization failed with status: $status")
+    }
+  }
+
   fun startStream() {
     videoJob?.cancel()
     stateJob?.cancel()
@@ -82,7 +191,7 @@ class StreamViewModel(
                 deviceSelector,
                 StreamConfiguration(videoQuality = VideoQuality.MEDIUM, 24),
             )
-            .also { streamSession = it }
+            .also { this.streamSession = it }
     videoJob = viewModelScope.launch { streamSession.videoStream.collect { handleVideoFrame(it) } }
     stateJob =
         viewModelScope.launch {
@@ -117,6 +226,7 @@ class StreamViewModel(
 
     if (uiState.value.streamSessionState == StreamSessionState.STREAMING) {
       Log.d(TAG, "Starting photo capture")
+      speak(text="\"Photo capture successful\"")
       _uiState.update { it.copy(isCapturing = true) }
 
       viewModelScope.launch {
@@ -125,6 +235,7 @@ class StreamViewModel(
             ?.onSuccess { photoData ->
               Log.d(TAG, "Photo capture successful")
               handlePhotoData(photoData)
+              speak("Photo capture successful")
               _uiState.update { it.copy(isCapturing = false) }
             }
             ?.onFailure {
@@ -311,6 +422,9 @@ class StreamViewModel(
     super.onCleared()
     stopStream()
     stateJob?.cancel()
+    voiceManager?.stopListening()
+    tts?.stop()
+    tts?.shutdown()
   }
 
   class Factory(

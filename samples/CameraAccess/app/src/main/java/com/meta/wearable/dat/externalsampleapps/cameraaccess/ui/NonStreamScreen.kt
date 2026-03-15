@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,10 +60,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import com.meta.wearable.dat.core.types.RegistrationState
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.R
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stream.StreamViewModel
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.wearables.WearablesViewModel
 import kotlinx.coroutines.launch
 
@@ -79,6 +83,18 @@ fun NonStreamScreen(
   val isDisconnectEnabled = uiState.registrationState is RegistrationState.Registered
   val activity = LocalActivity.current
   val context = LocalContext.current
+
+  val streamViewModel: StreamViewModel =
+      viewModel(
+          factory =
+              StreamViewModel.Factory(
+                  application = activity!!.application, wearablesViewModel = viewModel))
+  val streamUiState by streamViewModel.uiState.collectAsStateWithLifecycle()
+
+  // Start voice assistant when this screen is shown
+  LaunchedEffect(Unit) {
+      streamViewModel.startVoiceAssistant()
+  }
 
   MaterialTheme(colorScheme = darkColorScheme()) {
     Box(
@@ -139,11 +155,21 @@ fun NonStreamScreen(
             textAlign = TextAlign.Center,
             color = Color.White,
         )
+
+        streamUiState.voiceCommandStatus?.let { status ->
+            Text(
+                text = status,
+                color = AppColor.DeepBlue,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+        }
       }
 
       Column(
           modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
           horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp)
       ) {
         if (!uiState.hasActiveDevice) {
           Row(
@@ -163,6 +189,10 @@ fun NonStreamScreen(
                 color = Color.White.copy(alpha = 0.7f),
             )
           }
+        }
+
+        if (streamUiState.isIdentifying) {
+            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
         }
 
         // Start Streaming Button
@@ -189,6 +219,17 @@ fun NonStreamScreen(
           )
         }
       }
+    }
+
+    if (streamUiState.isShareDialogVisible && streamUiState.capturedPhoto != null) {
+        SharePhotoDialog(
+            photo = streamUiState.capturedPhoto!!,
+            isIdentifying = streamUiState.isIdentifying,
+            imageDescription = null, // Do not display description on screen
+            onDismiss = { streamViewModel.hideShareDialog() },
+            onShare = { streamViewModel.sharePhoto(it) },
+            onIdentify = { streamViewModel.identifyPhoto() }
+        )
     }
   }
 }
